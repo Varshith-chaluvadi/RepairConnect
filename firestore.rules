@@ -1,0 +1,744 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // This security rules file assumes the following data structures:
+    //
+    // Collection: users
+    // Document ID: {userId} (matches Firebase Auth UID)
+    // Fields:
+    //   - fullName: string (required, 0..100 chars)
+    //   - email: string (required, valid email or empty string, <= 254 chars, immutable on update)
+    //   - phone: string (required, 0..30 chars)
+    //   - role: string (optional, must be "customer", immutable on update)
+    //   - selectedAddressId: string (optional, 0..128 chars)
+    //   - selectedAddressName: string (optional, 0..100 chars)
+    //   - selectedFullAddress: string (optional, 0..500 chars)
+    //   - selectedAddressPhone: string (optional, 0..30 chars)
+    //
+    // Subcollection: users/{userId}/savedProfessionals
+    // Document ID: {providerId}
+    // Fields:
+    //   - name: string (required, 1..100 chars)
+    //   - service: string (required, 0..100 chars)
+    //   - rating: string (required, 0..20 chars)
+    //   - price: string (required, 0..30 chars)
+    //   - icon: string (required, 0..20 chars)
+    //   - phoneNumber: string (required, 0..30 chars)
+    //   - imageUrl: string (required, 0..500 chars)
+    //   - professionalUid: string (optional, 0..128 chars)
+    //   - savedAt: timestamp (required, equals request.time on create)
+    //
+    // Subcollection: users/{userId}/savedAddresses
+    // Document ID: {addressId}
+    // Fields:
+    //   - id: string (required, 1..128 chars, matches document ID, immutable on update)
+    //   - addressName: string (required, 1..100 chars)
+    //   - fullAddress: string (required, 1..500 chars)
+    //   - phoneNumber: string (required, 0..30 chars)
+    //   - latitude: number or null (optional, -90..90)
+    //   - longitude: number or null (optional, -180..180)
+    //   - isSelected: bool (required)
+    //
+    // Collection: professionals
+    // Document ID: {professionalId} (matches Firebase Auth UID)
+    // Fields:
+    //   - fullName: string (required, 0..100 chars)
+    //   - email: string (required, valid email or empty string, <= 254 chars, immutable on update)
+    //   - phone: string (required, 0..30 chars)
+    //   - role: string (required, must be "professional", immutable on update)
+    //   - serviceLocation: string (optional, 0..500 chars)
+    //   - latitude: number (optional, -90..90)
+    //   - longitude: number (optional, -180..180)
+    //   - serviceCategories: list of strings (optional, <= 15 items, each 1..50 chars)
+    //
+    // Collection: bookings
+    // Document ID: {bookingId}
+    // Fields:
+    //   - id: string (required, 1..128 chars, immutable)
+    //   - customerName: string (required, 1..100 chars, immutable)
+    //   - customerUid: string (required, 1..128 chars, equals auth.uid on create, immutable)
+    //   - phoneNumber: string (required, 1..30 chars, immutable)
+    //   - address: string (required, 1..500 chars, immutable)
+    //   - preferredDate: string (required, 1..50 chars, immutable)
+    //   - problemDescription: string (required, 1..1000 chars, immutable)
+    //   - providerName: string (required, 1..100 chars, immutable)
+    //   - providerPhone: string (required, 0..30 chars, immutable)
+    //   - providerRating: number (required, 0..5, immutable)
+    //   - providerImage: string (required, 0..500 chars, immutable)
+    //   - providerCategory: string (required, 1..100 chars, immutable)
+    //   - professionalUid: string (required, 1..128 chars, immutable)
+    //   - status: string (required, "Pending" on create; transitions:
+    //       customer: "Pending" -> "Cancelled";
+    //       professional: "Pending" -> "Accepted" or "Accepted" -> "Completed")
+    //   - createdAt: timestamp (required, equals request.time on create, immutable)
+    //
+    // Collection: conversations
+    // Document ID: {conversationId} (deterministic ID equal to bookingId)
+    // Fields:
+    //   - conversationId: string (required, 1..128 chars, equals document ID and bookingId, immutable)
+    //   - bookingId: string (required, 1..128 chars, equals conversationId, immutable)
+    //   - customerUid: string (required, 1..128 chars, matches booking.customerUid, immutable)
+    //   - professionalUid: string (required, 1..128 chars, matches booking.professionalUid, immutable)
+    //   - customerName: string (required, 0..100 chars, immutable)
+    //   - professionalName: string (required, 0..100 chars, immutable)
+    //   - customerImage: string (required, 0..500 chars, immutable)
+    //   - professionalImage: string (required, 0..500 chars, immutable)
+    //   - serviceCategory: string (required, 0..100 chars, immutable)
+    //   - preferredDate: string (required, 0..50 chars, immutable)
+    //   - status: string (required, "Active" or "Closed"; only Active -> Closed by professional on booking completion)
+    //   - lastMessage: string (required, "" on create, 0..2000 chars)
+    //   - lastMessageAt: timestamp (required, equals request.time on create and message metadata update)
+    //   - lastSenderUid: string (required, "" on create, 0..128 chars)
+    //   - unreadCountForCustomer: int (required, 0 on create, >= 0)
+    //   - unreadCountForProfessional: int (required, 0 on create, >= 0)
+    //   - createdAt: timestamp (required, equals request.time on create, immutable)
+    //
+    // Subcollection: conversations/{conversationId}/messages
+    // Document ID: {messageId}
+    // Fields (immutable after create):
+    //   - id: string (required, 1..128 chars, equals messageId)
+    //   - senderUid: string (required, matches request.auth.uid)
+    //   - senderName: string (required, 1..100 chars)
+    //   - senderRole: string (required, "customer" or "professional" matching participant role)
+    //   - messageText: string (required, 1..2000 chars)
+    //   - timestamp: timestamp (required, equals request.time)
+    //   - messageType: string (required, must be "text")
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the document path
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify UID field on create matches authenticated user
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Verify UID field is not modified on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that immutable fields have not changed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate string type and length bounds
+    function isValidString(val, minLen, maxLen) {
+      return val is string &&
+        val.size() >= minLen &&
+        val.size() <= maxLen;
+    }
+
+    // Validate optional string field in data map
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        isValidString(data[field], minLen, maxLen);
+    }
+
+    // Validate email format
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Validate optional numeric range (e.g., latitude/longitude)
+    function isValidOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) ||
+        (data[field] is number &&
+          data[field] >= minVal &&
+          data[field] <= maxVal);
+    }
+
+    // Validate optional or nullable numeric range
+    function isValidNullableNumber(data, field, minVal, maxVal) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is number &&
+          data[field] >= minVal &&
+          data[field] <= maxVal);
+    }
+
+    // Validate individual service category list element
+    function isValidServiceCategoryItem(categories, idx) {
+      return categories.size() <= idx ||
+        isValidString(categories[idx], 1, 50);
+    }
+
+    // Validate serviceCategories array (bounded length & element types/lengths)
+    function isValidServiceCategories(categories) {
+      return categories is list &&
+        categories.size() <= 15 &&
+        isValidServiceCategoryItem(categories, 0) &&
+        isValidServiceCategoryItem(categories, 1) &&
+        isValidServiceCategoryItem(categories, 2) &&
+        isValidServiceCategoryItem(categories, 3) &&
+        isValidServiceCategoryItem(categories, 4) &&
+        isValidServiceCategoryItem(categories, 5) &&
+        isValidServiceCategoryItem(categories, 6) &&
+        isValidServiceCategoryItem(categories, 7) &&
+        isValidServiceCategoryItem(categories, 8) &&
+        isValidServiceCategoryItem(categories, 9) &&
+        isValidServiceCategoryItem(categories, 10) &&
+        isValidServiceCategoryItem(categories, 11) &&
+        isValidServiceCategoryItem(categories, 12) &&
+        isValidServiceCategoryItem(categories, 13) &&
+        isValidServiceCategoryItem(categories, 14);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields([
+          'fullName',
+          'email',
+          'phone',
+          'role',
+          'selectedAddressId',
+          'selectedAddressName',
+          'selectedFullAddress',
+          'selectedAddressPhone'
+        ]) &&
+        hasRequiredFields(['fullName', 'email', 'phone']) &&
+        isValidString(data.fullName, 0, 100) &&
+        data.email is string &&
+        data.email.size() <= 254 &&
+        (data.email.size() == 0 || isValidEmail(data.email)) &&
+        isValidString(data.phone, 0, 30) &&
+        (!('role' in data) || (data.role is string && data.role == 'customer')) &&
+        isValidOptionalString(data, 'selectedAddressId', 0, 128) &&
+        isValidOptionalString(data, 'selectedAddressName', 0, 100) &&
+        isValidOptionalString(data, 'selectedFullAddress', 0, 500) &&
+        isValidOptionalString(data, 'selectedAddressPhone', 0, 30);
+    }
+
+    function isValidSavedProfessional(data) {
+      return hasOnlyAllowedFields([
+          'name',
+          'service',
+          'rating',
+          'price',
+          'icon',
+          'phoneNumber',
+          'imageUrl',
+          'professionalUid',
+          'savedAt'
+        ]) &&
+        hasRequiredFields([
+          'name',
+          'service',
+          'rating',
+          'price',
+          'icon',
+          'phoneNumber',
+          'imageUrl',
+          'savedAt'
+        ]) &&
+        isValidString(data.name, 1, 100) &&
+        isValidString(data.service, 0, 100) &&
+        isValidString(data.rating, 0, 20) &&
+        isValidString(data.price, 0, 30) &&
+        isValidString(data.icon, 0, 20) &&
+        isValidString(data.phoneNumber, 0, 30) &&
+        isValidString(data.imageUrl, 0, 500) &&
+        isValidOptionalString(data, 'professionalUid', 0, 128) &&
+        data.savedAt is timestamp;
+    }
+
+    function isValidSavedAddress(data, addressId) {
+      return hasOnlyAllowedFields([
+          'id',
+          'addressName',
+          'fullAddress',
+          'phoneNumber',
+          'latitude',
+          'longitude',
+          'isSelected'
+        ]) &&
+        hasRequiredFields([
+          'id',
+          'addressName',
+          'fullAddress',
+          'phoneNumber',
+          'isSelected'
+        ]) &&
+        isValidString(data.id, 1, 128) &&
+        data.id == addressId &&
+        isValidString(data.addressName, 1, 100) &&
+        isValidString(data.fullAddress, 1, 500) &&
+        isValidString(data.phoneNumber, 0, 30) &&
+        isValidNullableNumber(data, 'latitude', -90, 90) &&
+        isValidNullableNumber(data, 'longitude', -180, 180) &&
+        data.isSelected is bool;
+    }
+
+    function isValidProfessional(data) {
+      return hasOnlyAllowedFields([
+          'fullName',
+          'email',
+          'phone',
+          'role',
+          'serviceLocation',
+          'latitude',
+          'longitude',
+          'serviceCategories'
+        ]) &&
+        hasRequiredFields(['fullName', 'email', 'phone', 'role']) &&
+        isValidString(data.fullName, 0, 100) &&
+        data.email is string &&
+        data.email.size() <= 254 &&
+        (data.email.size() == 0 || isValidEmail(data.email)) &&
+        isValidString(data.phone, 0, 30) &&
+        data.role is string &&
+        data.role == 'professional' &&
+        isValidOptionalString(data, 'serviceLocation', 0, 500) &&
+        isValidOptionalNumber(data, 'latitude', -90, 90) &&
+        isValidOptionalNumber(data, 'longitude', -180, 180) &&
+        (!('serviceCategories' in data) || isValidServiceCategories(data.serviceCategories));
+    }
+
+    function isValidProfessionalUpdate(data) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'fullName',
+          'phone',
+          'serviceLocation',
+          'latitude',
+          'longitude',
+          'serviceCategories'
+        ]) &&
+        areImmutableFieldsUnchanged(['email', 'role']) &&
+        (!('role' in data) || (data.role is string && data.role == 'professional')) &&
+        isValidOptionalString(data, 'fullName', 0, 100) &&
+        isValidOptionalString(data, 'phone', 0, 30) &&
+        isValidOptionalString(data, 'serviceLocation', 0, 500) &&
+        isValidOptionalNumber(data, 'latitude', -90, 90) &&
+        isValidOptionalNumber(data, 'longitude', -180, 180) &&
+        (!('serviceCategories' in data) || isValidServiceCategories(data.serviceCategories));
+    }
+
+    function isValidBooking(data) {
+      return hasOnlyAllowedFields([
+          'id',
+          'customerName',
+          'customerUid',
+          'phoneNumber',
+          'address',
+          'preferredDate',
+          'problemDescription',
+          'providerName',
+          'providerPhone',
+          'providerRating',
+          'providerImage',
+          'providerCategory',
+          'professionalUid',
+          'status',
+          'createdAt'
+        ]) &&
+        hasRequiredFields([
+          'id',
+          'customerName',
+          'customerUid',
+          'phoneNumber',
+          'address',
+          'preferredDate',
+          'problemDescription',
+          'providerName',
+          'providerPhone',
+          'providerRating',
+          'providerImage',
+          'providerCategory',
+          'professionalUid',
+          'status',
+          'createdAt'
+        ]) &&
+        isValidString(data.id, 1, 128) &&
+        isValidString(data.customerName, 1, 100) &&
+        isValidString(data.customerUid, 1, 128) &&
+        isValidString(data.phoneNumber, 1, 30) &&
+        isValidString(data.address, 1, 500) &&
+        isValidString(data.preferredDate, 1, 50) &&
+        isValidString(data.problemDescription, 1, 1000) &&
+        isValidString(data.providerName, 1, 100) &&
+        isValidString(data.providerPhone, 0, 30) &&
+        data.providerRating is number &&
+        data.providerRating >= 0 &&
+        data.providerRating <= 5 &&
+        isValidString(data.providerImage, 0, 500) &&
+        isValidString(data.providerCategory, 1, 100) &&
+        isValidString(data.professionalUid, 1, 128) &&
+        data.status is string &&
+        data.status in ['Pending', 'Accepted', 'Completed', 'Cancelled'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidBookingStatusTransition() {
+      let prevStatus = resource.data.status;
+      let nextStatus = request.resource.data.status;
+      let onlyStatusChanged =
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+      let customerCancel =
+        request.auth.uid == resource.data.customerUid &&
+        prevStatus == 'Pending' &&
+        nextStatus == 'Cancelled';
+      let professionalAdvance =
+        request.auth.uid == resource.data.professionalUid &&
+        ((prevStatus == 'Pending' && nextStatus == 'Accepted') ||
+         (prevStatus == 'Accepted' && nextStatus == 'Completed'));
+
+      return onlyStatusChanged && (customerCancel || professionalAdvance);
+    }
+
+    function isValidConversation(data, conversationId) {
+      return hasOnlyAllowedFields([
+          'conversationId',
+          'bookingId',
+          'customerUid',
+          'professionalUid',
+          'customerName',
+          'professionalName',
+          'customerImage',
+          'professionalImage',
+          'serviceCategory',
+          'preferredDate',
+          'status',
+          'lastMessage',
+          'lastMessageAt',
+          'lastSenderUid',
+          'unreadCountForCustomer',
+          'unreadCountForProfessional',
+          'createdAt'
+        ]) &&
+        hasRequiredFields([
+          'conversationId',
+          'bookingId',
+          'customerUid',
+          'professionalUid',
+          'customerName',
+          'professionalName',
+          'customerImage',
+          'professionalImage',
+          'serviceCategory',
+          'preferredDate',
+          'status',
+          'lastMessage',
+          'lastMessageAt',
+          'lastSenderUid',
+          'unreadCountForCustomer',
+          'unreadCountForProfessional',
+          'createdAt'
+        ]) &&
+        isValidString(data.conversationId, 1, 128) &&
+        data.conversationId == conversationId &&
+        isValidString(data.bookingId, 1, 128) &&
+        data.bookingId == conversationId &&
+        isValidString(data.customerUid, 1, 128) &&
+        isValidString(data.professionalUid, 1, 128) &&
+        isValidString(data.customerName, 0, 100) &&
+        isValidString(data.professionalName, 0, 100) &&
+        isValidString(data.customerImage, 0, 500) &&
+        isValidString(data.professionalImage, 0, 500) &&
+        isValidString(data.serviceCategory, 0, 100) &&
+        isValidString(data.preferredDate, 0, 50) &&
+        data.status is string &&
+        data.status in ['Active', 'Closed'] &&
+        isValidString(data.lastMessage, 0, 2000) &&
+        data.lastMessageAt is timestamp &&
+        isValidString(data.lastSenderUid, 0, 128) &&
+        data.unreadCountForCustomer is int &&
+        data.unreadCountForCustomer >= 0 &&
+        data.unreadCountForProfessional is int &&
+        data.unreadCountForProfessional >= 0 &&
+        data.createdAt is timestamp;
+    }
+
+    function matchesBookingOnConversationCreate(data, conversationId) {
+      let booking = getAfter(/databases/$(database)/documents/bookings/$(conversationId)).data;
+      let isParticipant =
+        request.auth.uid == booking.customerUid ||
+        request.auth.uid == booking.professionalUid;
+      let validInitialStatus =
+        (booking.status == 'Accepted' && data.status == 'Active') ||
+        (booking.status == 'Completed' &&
+         data.status == 'Closed' &&
+         request.auth.uid == booking.professionalUid);
+
+      return isParticipant &&
+        data.customerUid == booking.customerUid &&
+        data.professionalUid == booking.professionalUid &&
+        validInitialStatus;
+    }
+
+    function isValidConversationCreate(data, conversationId) {
+      return isValidConversation(data, conversationId) &&
+        existsAfter(/databases/$(database)/documents/bookings/$(conversationId)) &&
+        matchesBookingOnConversationCreate(data, conversationId) &&
+        data.lastMessage == '' &&
+        data.lastSenderUid == '' &&
+        data.unreadCountForCustomer == 0 &&
+        data.unreadCountForProfessional == 0 &&
+        data.createdAt == request.time &&
+        data.lastMessageAt == request.time;
+    }
+
+    function isValidConversationCloseUpdate(data, conversationId) {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      return request.auth.uid == resource.data.professionalUid &&
+        resource.data.status == 'Active' &&
+        data.status == 'Closed' &&
+        affected.hasOnly(['status']) &&
+        existsAfter(/databases/$(database)/documents/bookings/$(conversationId)) &&
+        getAfter(/databases/$(database)/documents/bookings/$(conversationId)).data.status == 'Completed';
+    }
+
+    function isValidConversationMessageUpdate(data, conversationId) {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      let validUnreadTransition =
+        (request.auth.uid == resource.data.customerUid &&
+         data.unreadCountForCustomer == 0 &&
+         data.unreadCountForProfessional == resource.data.unreadCountForProfessional + 1) ||
+        (request.auth.uid == resource.data.professionalUid &&
+         data.unreadCountForProfessional == 0 &&
+         data.unreadCountForCustomer == resource.data.unreadCountForCustomer + 1);
+
+      return resource.data.status == 'Active' &&
+        data.status == 'Active' &&
+        exists(/databases/$(database)/documents/bookings/$(conversationId)) &&
+        get(/databases/$(database)/documents/bookings/$(conversationId)).data.status == 'Accepted' &&
+        affected.hasOnly([
+          'lastMessage',
+          'lastMessageAt',
+          'lastSenderUid',
+          'unreadCountForCustomer',
+          'unreadCountForProfessional'
+        ]) &&
+        data.lastSenderUid == request.auth.uid &&
+        isValidString(data.lastMessage, 1, 2000) &&
+        data.lastMessageAt == request.time &&
+        validUnreadTransition;
+    }
+
+    function isValidConversationMarkReadUpdate(data) {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      return data.status == resource.data.status &&
+        ((request.auth.uid == resource.data.customerUid &&
+          affected.hasOnly(['unreadCountForCustomer']) &&
+          data.unreadCountForCustomer == 0) ||
+         (request.auth.uid == resource.data.professionalUid &&
+          affected.hasOnly(['unreadCountForProfessional']) &&
+          data.unreadCountForProfessional == 0));
+    }
+
+    function isValidConversationUpdate(data, conversationId) {
+      return isValidConversation(data, conversationId) &&
+        areImmutableFieldsUnchanged([
+          'conversationId',
+          'bookingId',
+          'customerUid',
+          'professionalUid',
+          'customerName',
+          'professionalName',
+          'customerImage',
+          'professionalImage',
+          'serviceCategory',
+          'preferredDate',
+          'createdAt'
+        ]) &&
+        (isValidConversationCloseUpdate(data, conversationId) ||
+         isValidConversationMessageUpdate(data, conversationId) ||
+         isValidConversationMarkReadUpdate(data));
+    }
+
+    function isConversationParticipant(conversationId) {
+      return exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+        (get(/databases/$(database)/documents/conversations/$(conversationId)).data.customerUid == request.auth.uid ||
+         get(/databases/$(database)/documents/conversations/$(conversationId)).data.professionalUid == request.auth.uid);
+    }
+
+    function isValidMessage(data, messageId, conv) {
+      let validRole =
+        (request.auth.uid == conv.customerUid && data.senderRole == 'customer') ||
+        (request.auth.uid == conv.professionalUid && data.senderRole == 'professional');
+
+      return hasOnlyAllowedFields([
+          'id',
+          'senderUid',
+          'senderName',
+          'senderRole',
+          'messageText',
+          'timestamp',
+          'messageType'
+        ]) &&
+        hasRequiredFields([
+          'id',
+          'senderUid',
+          'senderName',
+          'senderRole',
+          'messageText',
+          'timestamp',
+          'messageType'
+        ]) &&
+        isValidString(data.id, 1, 128) &&
+        data.id == messageId &&
+        data.senderUid is string &&
+        data.senderUid == request.auth.uid &&
+        validRole &&
+        isValidString(data.senderName, 1, 100) &&
+        isValidString(data.messageText, 1, 2000) &&
+        data.messageType is string &&
+        data.messageType == 'text' &&
+        data.timestamp is timestamp &&
+        data.timestamp == request.time;
+    }
+
+    function isValidMessageCreate(data, conversationId, messageId) {
+      let conv = get(/databases/$(database)/documents/conversations/$(conversationId)).data;
+      let booking = get(/databases/$(database)/documents/bookings/$(conversationId)).data;
+
+      return conv.status == 'Active' &&
+        (request.auth.uid == conv.customerUid ||
+         request.auth.uid == conv.professionalUid) &&
+        booking.status == 'Accepted' &&
+        isValidMessage(data, messageId, conv);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Customer profiles and user-owned subcollections
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isOwner(userId) &&
+        isValidUser(request.resource.data) &&
+        areImmutableFieldsUnchanged(['email', 'role']);
+      allow delete: if false;
+
+      match /savedProfessionals/{providerId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidSavedProfessional(request.resource.data) &&
+          request.resource.data.savedAt == request.time;
+        allow update: if isOwner(userId) &&
+          isValidSavedProfessional(request.resource.data) &&
+          (request.resource.data.savedAt == resource.data.savedAt ||
+           request.resource.data.savedAt == request.time);
+        allow delete: if isOwner(userId);
+      }
+
+      match /savedAddresses/{addressId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidSavedAddress(request.resource.data, addressId);
+        allow update: if isOwner(userId) &&
+          isValidSavedAddress(request.resource.data, addressId) &&
+          areImmutableFieldsUnchanged(['id']);
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // Professional profiles: readable by any authenticated user for discovery/lookup,
+    // writable/deletable only by the owning professional
+    match /professionals/{professionalId} {
+      allow read: if isAuthenticated();
+      allow create: if isOwner(professionalId) &&
+        isValidProfessional(request.resource.data);
+      allow update: if isOwner(professionalId) &&
+        isValidProfessionalUpdate(request.resource.data);
+      allow delete: if isOwner(professionalId);
+    }
+
+    // Bookings: readable by customer or assigned professional, created by customer,
+    // status transitions strictly enforced per actor
+    match /bookings/{bookingId} {
+      allow get: if isAuthenticated() &&
+        resource != null &&
+        (resource.data.customerUid == request.auth.uid ||
+         resource.data.professionalUid == request.auth.uid);
+      allow list: if isAuthenticated() &&
+        (resource.data.customerUid == request.auth.uid ||
+         resource.data.professionalUid == request.auth.uid);
+      allow create: if isAuthenticated() &&
+        isValidBooking(request.resource.data) &&
+        request.resource.data.customerUid == request.auth.uid &&
+        request.resource.data.status == 'Pending' &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isAuthenticated() &&
+        isValidBookingStatusTransition();
+      allow delete: if false;
+    }
+
+    // Conversations: deterministic 1:1 chat thread per booking (conversationId == bookingId),
+    // accessible only to the booking's customer and assigned professional
+    match /conversations/{conversationId} {
+      allow get: if isAuthenticated() &&
+        ((resource != null &&
+          (resource.data.customerUid == request.auth.uid ||
+           resource.data.professionalUid == request.auth.uid)) ||
+         (resource == null &&
+          exists(/databases/$(database)/documents/bookings/$(conversationId)) &&
+          (get(/databases/$(database)/documents/bookings/$(conversationId)).data.customerUid == request.auth.uid ||
+           get(/databases/$(database)/documents/bookings/$(conversationId)).data.professionalUid == request.auth.uid)));
+      allow list: if isAuthenticated() &&
+        (resource.data.customerUid == request.auth.uid ||
+         resource.data.professionalUid == request.auth.uid);
+      allow create: if isAuthenticated() &&
+        isValidConversationCreate(request.resource.data, conversationId);
+      allow update: if isAuthenticated() &&
+        (resource.data.customerUid == request.auth.uid ||
+         resource.data.professionalUid == request.auth.uid) &&
+        isValidConversationUpdate(request.resource.data, conversationId);
+      allow delete: if false;
+
+      // Messages: immutable chat messages, creatable only while conversation is Active
+      // and linked booking is Accepted
+      match /messages/{messageId} {
+        allow read: if isAuthenticated() &&
+          isConversationParticipant(conversationId);
+        allow create: if isAuthenticated() &&
+          exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+          exists(/databases/$(database)/documents/bookings/$(conversationId)) &&
+          isValidMessageCreate(request.resource.data, conversationId, messageId);
+        allow update, delete: if false;
+      }
+    }
+
+    // Default deny for all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

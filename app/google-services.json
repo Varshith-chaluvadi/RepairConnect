@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "85445377124",
+    "project_id": "repairconnect-183b5",
+    "storage_bucket": "repairconnect-183b5.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:85445377124:android:0450dd917d429dd1233371",
+        "android_client_info": {
+          "package_name": "com.example.repairconnect"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "85445377124-darvqd4ch4bmmk0penibqti9nms16107.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.repairconnect",
+            "certificate_hash": "414eb005bca02749eec32aee215bcd202aa1f1bc"
+          }
+        },
+        {
+          "client_id": "85445377124-1nmfp15huilvvvdl88s35al6orf043ep.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBIj0sp5CObhFGemNmcIEim3J_rseJP_Q4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "85445377124-1nmfp15huilvvvdl88s35al6orf043ep.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
